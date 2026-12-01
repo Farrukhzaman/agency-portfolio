@@ -3,6 +3,7 @@ import './globals.css'
 import { client } from '@/sanity/lib/client'
 import Navbar, { type SiteSettingsData } from './components/Navbar'
 import Footer from './components/Footer'
+import AIReceptionist from './components/AIReceptionist'
 
 export const metadata: Metadata = {
   title: 'Modern AI & Web Agency',
@@ -31,6 +32,7 @@ export default async function RootLayout({
         <Navbar settings={settings} />
         <div className="flex-grow">{children}</div>
         <Footer settings={settings} />
+        <AIReceptionist />
       </body>
     </html>
   )

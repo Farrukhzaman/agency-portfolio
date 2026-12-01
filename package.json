@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@google/genai": "^3.6.1",
     "@portabletext/react": "^8.0.2",
     "@sanity/image-url": "^2.2.0",
     "@sanity/vision": "^5.31.2",
