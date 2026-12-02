@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai'
 import { Resend } from 'resend'
+import { client } from '../../../sanity/lib/client'
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
 const resend = new Resend(process.env.RESEND_API_KEY)
@@ -14,7 +15,7 @@ const bookConsultationTool: FunctionDeclaration = {
     properties: {
       clientName: { type: Type.STRING, description: 'Full name of the client' },
       clientEmail: { type: Type.STRING, description: 'Email address of the client' },
-      serviceSelected: { type: Type.STRING, description: 'Service chosen (Web Design, Marketing/Ads, Shopify, AI Agent)' },
+      serviceSelected: { type: Type.STRING, description: 'Service chosen by the client' },
       requirementsSummary: { type: Type.STRING, description: 'Short summary of client project requirements gathered in chat' },
       estimatedQuote: { type: Type.STRING, description: 'The price and timeline estimate given to the client' },
       preferredTime: { type: Type.STRING, description: 'Preferred day and time for the call' },
@@ -23,27 +24,42 @@ const bookConsultationTool: FunctionDeclaration = {
   },
 }
 
+interface SanityServiceItem {
+  title?: string
+  description?: string
+  price?: string
+}
+
 export async function POST(req: Request) {
   try {
     const { messages } = await req.json()
 
+    // 1. Sanity se live Services aur Prices fetch karein (RAG!)
+    const servicesData = await client.fetch<{ services?: SanityServiceItem[] }[]>(
+      `*[_type == "page" && slug.current == "home"].pagebuilder[_type == "servicesBlock"]{
+        services[]{
+          title,
+          description,
+          price
+        }
+      }`
+    )
+
+    const liveServicesList =
+      servicesData
+        .flatMap((block) => block.services || [])
+        .map((s) => `- ${s.title}: ${s.price || 'Custom Quote'} (${s.description || ''})`)
+        .join('\n') || 'Custom Web & AI Solutions (Starting at $300)'
+
+    // 2. Live Sanity Services ko AI ke System Prompt mein feed karein
     const systemPrompt = `You are an expert Agency Solutions Advisor & Booking Assistant for "Agency AI".
 
-AGENCY RATE CARD (Use this to calculate estimates):
-1. Web Design & Next.js/WordPress Development:
-   - Landing Page: $300 - $500 (3-5 days)
-   - Multi-page Website + CMS (Sanity/WordPress): $700 - $1,500 (1-2 weeks)
-2. Shopify / Headless E-Commerce:
-   - Theme Setup & Optimization: $400 - $800 (5-7 days)
-   - Custom Headless Shopify + AI Search/Chat: $1,200 - $2,500 (2 weeks)
-3. Digital Marketing & Paid Ads (Meta / Google Ads):
-   - Ad Setup + Funnel Landing Page: $500/mo management + ad spend
-4. Custom AI Agents & Automation:
-   - RAG Chatbot / AI Receptionist / Lead Qualifier: $600 - $1,800 (4-7 days)
+LIVE AGENCY SERVICES & PRICING (Fetched live from our CMS):
+${liveServicesList}
 
 STRICT CONVERSATION FLOW:
-- Step 1: When a user picks a service, ask 2 short clarifying questions (one at a time) to understand their scope/goals.
-- Step 2: Once they answer, give them a clear Price Range & Timeline Estimate based on the rate card above.
+- Step 1: When a user picks or asks about a service, ask 2 short clarifying questions (one at a time) to understand their scope/goals.
+- Step 2: Once they answer, give them a clear Price & Timeline Estimate based strictly on the LIVE AGENCY SERVICES & PRICING above.
 - Step 3: Ask if they'd like to lock in this estimate with a free 15-min call, and ask for their Name, Email, and Preferred Day/Time.
 - Step 4: Once they give Name, Email, and Time, immediately call the "bookConsultation" tool.
 Keep every response concise (2-3 sentences max).`
@@ -72,7 +88,7 @@ Keep every response concise (2-3 sentences max).`
 
         await resend.emails.send({
           from: 'Agency AI Advisor <onboarding@resend.dev>',
-          to: 'crazyfedeveloper@gmail.com', // <-- APNI GMAIL ID YAHAN LIKHEIN
+          to: 'APNA-EMAIL@gmail.com', // <-- APNI GMAIL ID YAHAN LIKHEIN
           subject: `🚀 Qualified Lead (${args.estimatedQuote}): ${args.clientName}`,
           html: `
             <h2>New Qualified Project Lead & Call Booking!</h2>
