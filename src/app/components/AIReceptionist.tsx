@@ -7,6 +7,13 @@ interface ChatMessage {
   text: string
 }
 
+const SERVICES = [
+  '🌐 Web Design & Dev',
+  '🛒 Shopify / E-Commerce',
+  '📈 Marketing & Paid Ads',
+  '🤖 Custom AI Agent',
+]
+
 export default function AIReceptionist() {
   const [isOpen, setIsOpen] = useState(false)
   const [input, setInput] = useState('')
@@ -14,22 +21,18 @@ export default function AIReceptionist() {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'model',
-      text: 'Hi! 👋 I am Agency AI’s Receptionist. Ask me about our services/pricing, or book a free 15-min consultation call right here!',
+      text: 'Hi! 👋 Pick a service below to get an instant project estimate and book a discovery call:',
     },
   ])
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault()
-    if (!input.trim() || loading) return
+  async function sendText(textToSend: string) {
+    if (!textToSend.trim() || loading) return
 
-    const userText = input.trim()
-    setInput('')
-    const updatedMessages: ChatMessage[] = [...messages, { role: 'user', text: userText }]
+    const updatedMessages: ChatMessage[] = [...messages, { role: 'user', text: textToSend }]
     setMessages(updatedMessages)
     setLoading(true)
 
     try {
-      // Gemini format mein conversation history bhejein
       const geminiContents = updatedMessages.map((m) => ({
         role: m.role,
         parts: [{ text: m.text }],
@@ -56,14 +59,22 @@ export default function AIReceptionist() {
     }
   }
 
+  function handleFormSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!input.trim()) return
+    const text = input.trim()
+    setInput('')
+    sendText(text)
+  }
+
   return (
     <div className="fixed bottom-6 right-6 z-50">
       {isOpen && (
         <div className="mb-4 w-80 sm:w-96 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden flex flex-col">
           <div className="p-4 bg-indigo-600 text-white font-bold flex items-center justify-between">
             <div>
-              <p className="text-sm">🤖 AI Receptionist & Booking</p>
-              <p className="text-[11px] text-indigo-200 font-normal">Online • Instant Call Scheduling</p>
+              <p className="text-sm">🤖 AI Project Estimator & Booking</p>
+              <p className="text-[11px] text-indigo-200 font-normal">Instant Quote • Direct Call Scheduling</p>
             </div>
             <button
               type="button"
@@ -87,19 +98,36 @@ export default function AIReceptionist() {
                 {msg.text}
               </div>
             ))}
+
+            {/* Clickable Service Pills (Sirf shuru mein dikhayein) */}
+            {messages.length === 1 && !loading && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {SERVICES.map((service) => (
+                  <button
+                    key={service}
+                    type="button"
+                    onClick={() => sendText(`I need an estimate for ${service}`)}
+                    className="text-xs px-3 py-2 rounded-xl bg-slate-950 border border-indigo-500/40 text-indigo-300 hover:bg-indigo-600 hover:text-white transition cursor-pointer"
+                  >
+                    {service}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {loading && (
               <div className="bg-slate-800 text-slate-400 p-3 rounded-xl w-fit text-xs animate-pulse">
-                Typing...
+                Calculating...
               </div>
             )}
           </div>
 
-          <form onSubmit={handleSend} className="p-3 border-t border-slate-800 flex gap-2">
+          <form onSubmit={handleFormSubmit} className="p-3 border-t border-slate-800 flex gap-2">
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask pricing or 'Book a call'..."
+              placeholder="Type your answer..."
               className="flex-grow px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-sm focus:border-indigo-500 focus:outline-none"
             />
             <button
@@ -118,7 +146,7 @@ export default function AIReceptionist() {
         onClick={() => setIsOpen(!isOpen)}
         className="ml-auto flex items-center gap-2 px-5 py-3.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/30 transition cursor-pointer"
       >
-        <span>📅 Book via AI Receptionist</span>
+        <span>💬 Get Instant Quote & Book Call</span>
       </button>
     </div>
   )
