@@ -88,7 +88,7 @@ Keep every response concise (2-3 sentences max).`
 
         await resend.emails.send({
           from: 'Agency AI Advisor <onboarding@resend.dev>',
-          to: 'APNA-EMAIL@gmail.com', // <-- APNI GMAIL ID YAHAN LIKHEIN
+          to: 'crazyfedeveloper@gmail.com', // <-- APNI GMAIL ID YAHAN LIKHEIN
           subject: `🚀 Qualified Lead (${args.estimatedQuote}): ${args.clientName}`,
           html: `
             <h2>New Qualified Project Lead & Call Booking!</h2>
