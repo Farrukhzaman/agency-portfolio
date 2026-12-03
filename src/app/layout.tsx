@@ -4,6 +4,7 @@ import { client } from '@/sanity/lib/client'
 import Navbar, { type SiteSettingsData } from './components/Navbar'
 import Footer from './components/Footer'
 import AIReceptionist from './components/AIReceptionist'
+import LayoutWrapper from './components/LayoutWrapper'
 
 export const metadata: Metadata = {
   title: 'Modern AI & Web Agency',
@@ -29,9 +30,12 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <body className="bg-slate-950 text-white antialiased flex flex-col min-h-screen">
-        <Navbar settings={settings} />
-        <div className="flex-grow">{children}</div>
-        <Footer settings={settings} />
+        <LayoutWrapper
+          navbar={<Navbar settings={settings} />}
+          footer={<Footer settings={settings} />}
+        >
+          {children}
+        </LayoutWrapper>
         <AIReceptionist />
       </body>
     </html>

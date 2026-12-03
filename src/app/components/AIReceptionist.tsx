@@ -1,27 +1,23 @@
 'use client'
 
 import { useState } from 'react'
+import { CLIENTS } from '@/lib/clients'
 
 interface ChatMessage {
   role: 'user' | 'model'
   text: string
 }
 
-const SERVICES = [
-  '🌐 Web Design & Dev',
-  '🛒 Shopify / E-Commerce',
-  '📈 Marketing & Paid Ads',
-  '🤖 Custom AI Agent',
-]
+export default function AIReceptionist({ clientId = 'default' }: { clientId?: string }) {
+  const config = CLIENTS[clientId] || CLIENTS.default
 
-export default function AIReceptionist() {
   const [isOpen, setIsOpen] = useState(false)
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'model',
-      text: 'Hi! 👋 Pick a service below to get an instant project estimate and book a discovery call:',
+      text: config.welcomeMessage,
     },
   ])
 
@@ -41,7 +37,7 @@ export default function AIReceptionist() {
       const res = await fetch('/api/receptionist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: geminiContents }),
+        body: JSON.stringify({ messages: geminiContents, clientId: config.id }),
       })
 
       const data = await res.json()
@@ -71,10 +67,13 @@ export default function AIReceptionist() {
     <div className="fixed bottom-6 right-6 z-50">
       {isOpen && (
         <div className="mb-4 w-80 sm:w-96 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden flex flex-col">
-          <div className="p-4 bg-indigo-600 text-white font-bold flex items-center justify-between">
+          <div
+            style={{ backgroundColor: config.primaryColor }}
+            className="p-4 text-white font-bold flex items-center justify-between"
+          >
             <div>
-              <p className="text-sm">🤖 AI Project Estimator & Booking</p>
-              <p className="text-[11px] text-indigo-200 font-normal">Instant Quote • Direct Call Scheduling</p>
+              <p className="text-sm">🤖 {config.businessName} Assistant</p>
+              <p className="text-[11px] text-white/80 font-normal">Instant Quote • Live Calendar Sync</p>
             </div>
             <button
               type="button"
@@ -89,27 +88,25 @@ export default function AIReceptionist() {
             {messages.map((msg, i) => (
               <div
                 key={i}
+                style={msg.role === 'user' ? { backgroundColor: config.primaryColor } : undefined}
                 className={`p-3 rounded-xl max-w-[85%] leading-relaxed ${
-                  msg.role === 'user'
-                    ? 'bg-indigo-600 text-white ml-auto'
-                    : 'bg-slate-800 text-slate-200'
+                  msg.role === 'user' ? 'text-white ml-auto' : 'bg-slate-800 text-slate-200'
                 }`}
               >
                 {msg.text}
               </div>
             ))}
 
-            {/* Clickable Service Pills (Sirf shuru mein dikhayein) */}
             {messages.length === 1 && !loading && (
               <div className="flex flex-wrap gap-2 pt-1">
-                {SERVICES.map((service) => (
+                {config.quickButtons.map((btn) => (
                   <button
-                    key={service}
+                    key={btn}
                     type="button"
-                    onClick={() => sendText(`I need an estimate for ${service}`)}
-                    className="text-xs px-3 py-2 rounded-xl bg-slate-950 border border-indigo-500/40 text-indigo-300 hover:bg-indigo-600 hover:text-white transition cursor-pointer"
+                    onClick={() => sendText(`Tell me about ${btn}`)}
+                    className="text-xs px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 hover:border-white transition cursor-pointer"
                   >
-                    {service}
+                    {btn}
                   </button>
                 ))}
               </div>
@@ -117,7 +114,7 @@ export default function AIReceptionist() {
 
             {loading && (
               <div className="bg-slate-800 text-slate-400 p-3 rounded-xl w-fit text-xs animate-pulse">
-                Calculating...
+                Checking availability...
               </div>
             )}
           </div>
@@ -127,13 +124,14 @@ export default function AIReceptionist() {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Type your answer..."
-              className="flex-grow px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-sm focus:border-indigo-500 focus:outline-none"
+              placeholder="Ask a question or book a slot..."
+              className="flex-grow px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none"
             />
             <button
               type="submit"
               disabled={loading}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-lg text-sm cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: config.primaryColor }}
+              className="px-4 py-2 text-white font-semibold rounded-lg text-sm cursor-pointer disabled:opacity-50"
             >
               Send
             </button>
@@ -144,9 +142,10 @@ export default function AIReceptionist() {
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="ml-auto flex items-center gap-2 px-5 py-3.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/30 transition cursor-pointer"
+        style={{ backgroundColor: config.primaryColor }}
+        className="ml-auto flex items-center gap-2 px-5 py-3.5 rounded-full text-white font-semibold shadow-lg transition cursor-pointer hover:opacity-90"
       >
-        <span>💬 Get Instant Quote & Book Call</span>
+        <span>💬 Chat with {config.businessName}</span>
       </button>
     </div>
   )

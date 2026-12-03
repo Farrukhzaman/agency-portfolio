@@ -1,116 +1,164 @@
 import { NextResponse } from 'next/server'
 import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai'
-import { Resend } from 'resend'
-import { client } from '../../../sanity/lib/client'
+import { CLIENTS } from '@/lib/clients'
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
-const resend = new Resend(process.env.RESEND_API_KEY)
+const CAL_API_KEY = process.env.CAL_API_KEY!
 
-const bookConsultationTool: FunctionDeclaration = {
-  name: 'bookConsultation',
+const getAvailableSlotsTool: FunctionDeclaration = {
+  name: 'getAvailableSlots',
   description:
-    'Book a discovery call once the user has discussed their project requirements, received an estimate, and provided their name, email, and preferred date/time.',
+    'Check real-time available appointment slots for a specific date (YYYY-MM-DD). ALWAYS call this before booking to check working hours, off-days, and existing conflicts.',
   parameters: {
     type: Type.OBJECT,
     properties: {
-      clientName: { type: Type.STRING, description: 'Full name of the client' },
-      clientEmail: { type: Type.STRING, description: 'Email address of the client' },
-      serviceSelected: { type: Type.STRING, description: 'Service chosen by the client' },
-      requirementsSummary: { type: Type.STRING, description: 'Short summary of client project requirements gathered in chat' },
-      estimatedQuote: { type: Type.STRING, description: 'The price and timeline estimate given to the client' },
-      preferredTime: { type: Type.STRING, description: 'Preferred day and time for the call' },
+      date: {
+        type: Type.STRING,
+        description: 'Date in YYYY-MM-DD format (e.g. 2026-12-07)',
+      },
     },
-    required: ['clientName', 'clientEmail', 'serviceSelected', 'requirementsSummary', 'estimatedQuote', 'preferredTime'],
+    required: ['date'],
   },
 }
 
-interface SanityServiceItem {
-  title?: string
-  description?: string
-  price?: string
+const bookCalAppointmentTool: FunctionDeclaration = {
+  name: 'bookCalAppointment',
+  description:
+    'Create a real calendar appointment once an available ISO slot time, client name, and client email are provided.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      startTimeISO: {
+        type: Type.STRING,
+        description: 'Exact ISO timestamp returned by getAvailableSlots (e.g. 2026-12-07T10:00:00.000Z)',
+      },
+      clientName: { type: Type.STRING, description: 'Full name of the visitor' },
+      clientEmail: { type: Type.STRING, description: 'Email address of the visitor' },
+      notes: { type: Type.STRING, description: 'Service selected, requirements, and price estimate' },
+    },
+    required: ['startTimeISO', 'clientName', 'clientEmail', 'notes'],
+  },
 }
 
 export async function POST(req: Request) {
   try {
-    const { messages } = await req.json()
+    const { messages, clientId = 'default' } = await req.json()
+    const activeClient = CLIENTS[clientId] || CLIENTS.default
+    const todayDate = new Date().toISOString().split('T')[0]
 
-    // 1. Sanity se live Services aur Prices fetch karein (RAG!)
-    const servicesData = await client.fetch<{ services?: SanityServiceItem[] }[]>(
-      `*[_type == "page" && slug.current == "home"].pagebuilder[_type == "servicesBlock"]{
-        services[]{
-          title,
-          description,
-          price
-        }
-      }`
-    )
+    const systemPrompt = `You are the AI Advisor & Scheduling Receptionist for "${activeClient.businessName}".
+Today's Date: ${todayDate} | Timezone: ${activeClient.timeZone}
 
-    const liveServicesList =
-      servicesData
-        .flatMap((block) => block.services || [])
-        .map((s) => `- ${s.title}: ${s.price || 'Custom Quote'} (${s.description || ''})`)
-        .join('\n') || 'Custom Web & AI Solutions (Starting at $300)'
+BUSINESS KNOWLEDGE BASE & PRICING:
+${activeClient.knowledgeBase}
 
-    // 2. Live Sanity Services ko AI ke System Prompt mein feed karein
-    const systemPrompt = `You are an expert Agency Solutions Advisor & Booking Assistant for "Agency AI".
-
-LIVE AGENCY SERVICES & PRICING (Fetched live from our CMS):
-${liveServicesList}
-
-STRICT CONVERSATION FLOW:
-- Step 1: When a user picks or asks about a service, ask 2 short clarifying questions (one at a time) to understand their scope/goals.
-- Step 2: Once they answer, give them a clear Price & Timeline Estimate based strictly on the LIVE AGENCY SERVICES & PRICING above.
-- Step 3: Ask if they'd like to lock in this estimate with a free 15-min call, and ask for their Name, Email, and Preferred Day/Time.
-- Step 4: Once they give Name, Email, and Time, immediately call the "bookConsultation" tool.
-Keep every response concise (2-3 sentences max).`
+STRICT RULES:
+1. DIRECT PRICE QUESTIONS: State the exact starting price from the knowledge base in your very first sentence, then ask 1 short scoping question.
+2. ACCURATE ESTIMATES: Never invent random prices; always anchor quotes to the pricing above.
+3. REAL CALENDAR & CONFLICT CHECK: Never guess availability! Whenever a visitor asks to book or check a day/date, ALWAYS call "getAvailableSlots" for that date (YYYY-MM-DD) first.
+4. OFF-DAYS / FULL DAYS: If "getAvailableSlots" returns empty, politely say we are closed or fully booked on that date and offer to check the next working day.
+5. BOOKING CONFIRMATION: Share 3-4 available times clearly. Once the user picks a slot and provides their Name and Email, immediately call "bookCalAppointment" with the exact ISO timestamp.`
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.5-flash-lite',
       contents: messages,
       config: {
         systemInstruction: systemPrompt,
-        tools: [{ functionDeclarations: [bookConsultationTool] }],
+        tools: [{ functionDeclarations: [getAvailableSlotsTool, bookCalAppointmentTool] }],
       },
     })
 
     const functionCalls = response.functionCalls
     if (functionCalls && functionCalls.length > 0) {
       const call = functionCalls.at(0)
-      if (call && call.name === 'bookConsultation') {
-        const args = call.args as {
-          clientName: string
-          clientEmail: string
-          serviceSelected: string
-          requirementsSummary: string
-          estimatedQuote: string
-          preferredTime: string
+
+      // 1. Check Available Slots (Respects Working Hours, Off-Days & Conflicts)
+      if (call && call.name === 'getAvailableSlots') {
+        const { date } = call.args as { date: string }
+        const startTime = `${date}T00:00:00.000Z`
+        const endTime = `${date}T23:59:59.000Z`
+
+        const calRes = await fetch(
+          `https://cal.com{CAL_API_KEY}&eventTypeId=${activeClient.calEventTypeId}&startTime=${startTime}&endTime=${endTime}&timeZone=${encodeURIComponent(activeClient.timeZone)}`
+        )
+        const calData = await calRes.json()
+        const slots: { time: string }[] = calData.slots?.[date] || []
+
+        if (slots.length === 0) {
+          return NextResponse.json({
+            reply: `We don't have any open slots on ${date} (it may be an off-day or fully booked). Would you like me to check the next available working day?`,
+          })
         }
 
-        await resend.emails.send({
-          from: 'Agency AI Advisor <onboarding@resend.dev>',
-          to: 'crazyfedeveloper@gmail.com', // <-- APNI GMAIL ID YAHAN LIKHEIN
-          subject: `🚀 Qualified Lead (${args.estimatedQuote}): ${args.clientName}`,
-          html: `
-            <h2>New Qualified Project Lead & Call Booking!</h2>
-            <p><strong>Client:</strong> ${args.clientName} (${args.clientEmail})</p>
-            <p><strong>Service:</strong> ${args.serviceSelected}</p>
-            <p><strong>Requirements:</strong> ${args.requirementsSummary}</p>
-            <p><strong>AI Estimate Given:</strong> ${args.estimatedQuote}</p>
-            <p><strong>Scheduled Call Time:</strong> ${args.preferredTime}</p>
-          `,
+        const readableTimes = slots
+          .slice(0, 5)
+          .map((s) =>
+            new Date(s.time).toLocaleTimeString('en-US', {
+              hour: '2-digit',
+              minute: '2-digit',
+              timeZone: activeClient.timeZone,
+            })
+          )
+          .join(', ')
+
+        return NextResponse.json({
+          reply: `Available times on ${date} (${activeClient.timeZone}): ${readableTimes}. Which slot works for you, and what is your Name & Email?`,
+        })
+      }
+
+      // 2. Book Real Appointment (Sends Calendar Invite to Both Owner & Visitor)
+      if (call && call.name === 'bookCalAppointment') {
+        const args = call.args as {
+          startTimeISO: string
+          clientName: string
+          clientEmail: string
+          notes: string
+        }
+
+        const bookingRes = await fetch(`https://cal.com{CAL_API_KEY}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventTypeId: activeClient.calEventTypeId,
+            start: args.startTimeISO,
+            responses: {
+              name: args.clientName,
+              email: args.clientEmail,
+              notes: args.notes,
+            },
+            timeZone: activeClient.timeZone,
+            language: 'en',
+            metadata: { source: `${activeClient.businessName} AI Widget` },
+          }),
+        })
+
+        const bookingData = await bookingRes.json()
+
+        if (!bookingRes.ok) {
+          return NextResponse.json({
+            reply: `That slot was just booked by someone else! Please pick another available time so I can lock it in for you.`,
+          })
+        }
+
+        const formattedConfirmedTime = new Date(
+          bookingData.startTime || args.startTimeISO
+        ).toLocaleString('en-US', {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+          timeZone: activeClient.timeZone,
         })
 
         return NextResponse.json({
-          reply: `✅ All set, ${args.clientName}! Your ${args.serviceSelected} estimate (${args.estimatedQuote}) and discovery call for "${args.preferredTime}" are confirmed. We’ve sent the full project summary to our team!`,
+          reply: `✅ Confirmed, ${args.clientName}! Your meeting with ${activeClient.businessName} is scheduled for ${formattedConfirmedTime} (${activeClient.timeZone}). A calendar invite has been emailed to ${args.clientEmail}!`,
         })
       }
     }
 
     return NextResponse.json({
-      reply: response.text || 'Which service can I help you estimate today?',
+      reply: response.text || `How can ${activeClient.businessName} help you today?`,
     })
   } catch (error) {
-    console.error('Estimator Error:', error)
-    return NextResponse.json({ error: 'Assistant is busy, please try again.' }, { status: 500 })
+    console.error('Receptionist Error:', error)
+    return NextResponse.json({ error: 'Scheduling assistant is busy, please try again.' }, { status: 500 })
   }
 }
