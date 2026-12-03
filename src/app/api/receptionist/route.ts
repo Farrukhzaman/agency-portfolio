@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server'
 import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai'
-import { CLIENTS } from '@/lib/clients'
+import { client } from '../../../sanity/lib/client'
+import { getUniversalSiteData } from '@/lib/websiteReader'
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
 const CAL_API_KEY = process.env.CAL_API_KEY!
+const CAL_EVENT_TYPE_ID = 8158780
+const TIME_ZONE = 'Asia/Karachi'
+const CAL_API_BASE = ['https://api', 'cal', 'com'].join('.')
 
 const getAvailableSlotsTool: FunctionDeclaration = {
   name: 'getAvailableSlots',
@@ -40,21 +44,56 @@ const bookCalAppointmentTool: FunctionDeclaration = {
   },
 }
 
+interface SanityServiceItem {
+  title?: string
+  description?: string
+  price?: string
+}
+
 export async function POST(req: Request) {
   try {
-    const { messages, clientId = 'default' } = await req.json()
-    const activeClient = CLIENTS[clientId] || CLIENTS.default
+    const { messages, siteUrl } = await req.json()
     const todayDate = new Date().toISOString().split('T')[0]
 
-    const systemPrompt = `You are the AI Advisor & Scheduling Receptionist for "${activeClient.businessName}".
-Today's Date: ${todayDate} | Timezone: ${activeClient.timeZone}
+    // 1. Agar kisi external client ki website ka URL aaya hai toh usay auto-read karein
+    let businessKnowledge = ''
+    if (
+      siteUrl &&
+      !siteUrl.includes('agency-portfolio-psi-orcin.vercel.app') &&
+      !siteUrl.includes('localhost')
+    ) {
+      const externalData = await getUniversalSiteData(siteUrl)
+      businessKnowledge = externalData.knowledgeText
+    }
 
-BUSINESS KNOWLEDGE BASE & PRICING:
-${activeClient.knowledgeBase}
+    // 2. Warna apni Sanity CMS website se live Services & Pricing uthayein
+    if (!businessKnowledge) {
+      const servicesData = await client.fetch<{ services?: SanityServiceItem[] }[]>(
+        `*[_type == "page" && slug.current == "home"].pagebuilder[_type == "servicesBlock"]{
+          services[]{
+            title,
+            description,
+            price
+          }
+        }`
+      )
+
+      businessKnowledge =
+        servicesData
+          .flatMap((block) => block.services || [])
+          .map((s) => `- ${s.title}: ${s.price || 'Custom Quote'} (${s.description || ''})`)
+          .join('\n') || '- Website Development: Starting at $2,000'
+    }
+
+    const systemPrompt = `You are the AI Advisor & Scheduling Receptionist.
+Today's Date: ${todayDate} | Timezone: ${TIME_ZONE}
+
+BUSINESS KNOWLEDGE BASE, SERVICES & PRICING:
+${businessKnowledge}
 
 STRICT RULES:
 1. DIRECT PRICE QUESTIONS: State the exact starting price from the knowledge base in your very first sentence, then ask 1 short scoping question.
-2. ACCURATE ESTIMATES: Never invent random prices; always anchor quotes to the pricing above.
+2. ACCURATE ESTIMATES: Never invent random prices; always anchor quotes strictly to the pricing listed above.
 3. REAL CALENDAR & CONFLICT CHECK: Never guess availability! Whenever a visitor asks to book or check a day/date, ALWAYS call "getAvailableSlots" for that date (YYYY-MM-DD) first.
 4. OFF-DAYS / FULL DAYS: If "getAvailableSlots" returns empty, politely say we are closed or fully booked on that date and offer to check the next working day.
 5. BOOKING CONFIRMATION: Share 3-4 available times clearly. Once the user picks a slot and provides their Name and Email, immediately call "bookCalAppointment" with the exact ISO timestamp.`
@@ -72,41 +111,67 @@ STRICT RULES:
     if (functionCalls && functionCalls.length > 0) {
       const call = functionCalls.at(0)
 
-      // 1. Check Available Slots (Respects Working Hours, Off-Days & Conflicts)
+      // Tool 1: Cal.com API v2 — Check Real Available Slots
       if (call && call.name === 'getAvailableSlots') {
         const { date } = call.args as { date: string }
-        const startTime = `${date}T00:00:00.000Z`
-        const endTime = `${date}T23:59:59.000Z`
 
-        const calRes = await fetch(
-          `https://cal.com{CAL_API_KEY}&eventTypeId=${activeClient.calEventTypeId}&startTime=${startTime}&endTime=${endTime}&timeZone=${encodeURIComponent(activeClient.timeZone)}`
-        )
-        const calData = await calRes.json()
-        const slots: { time: string }[] = calData.slots?.[date] || []
+        const nextDayObj = new Date(`${date}T00:00:00Z`)
+        nextDayObj.setUTCDate(nextDayObj.getUTCDate() + 1)
+        const nextDate = nextDayObj.toISOString().split('T')[0]
 
-        if (slots.length === 0) {
+        const params = new URLSearchParams({
+          eventTypeId: String(CAL_EVENT_TYPE_ID),
+          start: date,
+          end: nextDate,
+          timeZone: TIME_ZONE,
+        })
+
+        const slotsUrl = `${CAL_API_BASE}/v2/slots?${params.toString()}`
+
+        const calRes = await fetch(slotsUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${CAL_API_KEY}`,
+            'cal-api-version': '2024-09-04',
+          },
+        })
+
+        const rawBody = await calRes.text()
+        if (!calRes.ok) {
+          console.error('Cal.com Slots API Error:', calRes.status, rawBody.slice(0, 300))
+          return NextResponse.json({
+            reply: `Unable to check calendar slots right now (Status ${calRes.status}). Please verify your Cal.com Event Type ID.`,
+          })
+        }
+
+        const calData = JSON.parse(rawBody)
+        const rawSlots = calData.data?.[date] || calData.data?.slots?.[date] || []
+
+        if (!Array.isArray(rawSlots) || rawSlots.length === 0) {
           return NextResponse.json({
             reply: `We don't have any open slots on ${date} (it may be an off-day or fully booked). Would you like me to check the next available working day?`,
           })
         }
 
-        const readableTimes = slots
+        const readableTimes = rawSlots
           .slice(0, 5)
-          .map((s) =>
-            new Date(s.time).toLocaleTimeString('en-US', {
+          .map((s: string | { time?: string; start?: string }) => {
+            const isoStr = typeof s === 'string' ? s : s.start || s.time || ''
+            const localStr = new Date(isoStr).toLocaleTimeString('en-US', {
               hour: '2-digit',
               minute: '2-digit',
-              timeZone: activeClient.timeZone,
+              timeZone: TIME_ZONE,
             })
-          )
+            return `${localStr} (${isoStr})`
+          })
           .join(', ')
 
         return NextResponse.json({
-          reply: `Available times on ${date} (${activeClient.timeZone}): ${readableTimes}. Which slot works for you, and what is your Name & Email?`,
+          reply: `Available times on ${date} (${TIME_ZONE}): ${readableTimes}. Which slot works for you, and what is your Name & Email?`,
         })
       }
 
-      // 2. Book Real Appointment (Sends Calendar Invite to Both Owner & Visitor)
+      // Tool 2: Cal.com API v2 — Create Real Booking & Send Dual Emails
       if (call && call.name === 'bookCalAppointment') {
         const args = call.args as {
           startTimeISO: string
@@ -115,47 +180,53 @@ STRICT RULES:
           notes: string
         }
 
-        const bookingRes = await fetch(`https://cal.com{CAL_API_KEY}`, {
+        const bookingRes = await fetch(`${CAL_API_BASE}/v2/bookings`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${CAL_API_KEY}`,
+            'cal-api-version': '2024-08-13',
+          },
           body: JSON.stringify({
-            eventTypeId: activeClient.calEventTypeId,
             start: args.startTimeISO,
-            responses: {
+            eventTypeId: CAL_EVENT_TYPE_ID,
+            attendee: {
               name: args.clientName,
               email: args.clientEmail,
+              timeZone: TIME_ZONE,
+              language: 'en',
+            },
+            bookingFieldsResponses: {
               notes: args.notes,
             },
-            timeZone: activeClient.timeZone,
-            language: 'en',
-            metadata: { source: `${activeClient.businessName} AI Widget` },
+            metadata: { source: 'AI Receptionist Widget' },
           }),
         })
 
         const bookingData = await bookingRes.json()
 
         if (!bookingRes.ok) {
+          console.error('Cal v2 Booking Error:', bookingData)
           return NextResponse.json({
-            reply: `That slot was just booked by someone else! Please pick another available time so I can lock it in for you.`,
+            reply: `That slot is no longer available or outside working hours. Please pick another open time so I can lock it in for you.`,
           })
         }
 
-        const formattedConfirmedTime = new Date(
-          bookingData.startTime || args.startTimeISO
-        ).toLocaleString('en-US', {
+        const confirmedStart = bookingData.data?.start || args.startTimeISO
+        const formattedConfirmedTime = new Date(confirmedStart).toLocaleString('en-US', {
           dateStyle: 'medium',
           timeStyle: 'short',
-          timeZone: activeClient.timeZone,
+          timeZone: TIME_ZONE,
         })
 
         return NextResponse.json({
-          reply: `✅ Confirmed, ${args.clientName}! Your meeting with ${activeClient.businessName} is scheduled for ${formattedConfirmedTime} (${activeClient.timeZone}). A calendar invite has been emailed to ${args.clientEmail}!`,
+          reply: `✅ Confirmed, ${args.clientName}! Your appointment is scheduled for ${formattedConfirmedTime} (${TIME_ZONE}). A calendar invite has been emailed to ${args.clientEmail} and our team!`,
         })
       }
     }
 
     return NextResponse.json({
-      reply: response.text || `How can ${activeClient.businessName} help you today?`,
+      reply: response.text || 'How can I help you today?',
     })
   } catch (error) {
     console.error('Receptionist Error:', error)
