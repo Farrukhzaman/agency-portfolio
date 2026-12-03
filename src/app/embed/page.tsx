@@ -3,12 +3,12 @@ import AIReceptionist from '../components/AIReceptionist'
 export default async function EmbedPage({
   searchParams,
 }: {
-  searchParams: Promise<{ client?: string }>
+  searchParams: Promise<{ siteUrl?: string }>
 }) {
-  const { client } = await searchParams
+  const { siteUrl } = await searchParams
   return (
     <div className="min-h-screen bg-transparent">
-      <AIReceptionist clientId={client || 'default'} />
+      <AIReceptionist siteUrl={siteUrl} />
     </div>
   )
 }
