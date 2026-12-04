@@ -27,7 +27,7 @@ export const SITE_CONFIGS: Record<string, SiteConfig> = {
   'https://theadsols.com': {
     eventTypeId: 8158780,
     timeZone: 'Asia/Karachi',
-    primaryColor: '#0f172a', // ADSOLS Dark Slate Theme
+    primaryColor: '#00796b', // ADSOLS Dark Slate Theme
     headerTitle: '✨ ADSOLS Digital Assistant',
     headerSubtitle: '24/7 Project Scoping & Consultation Booking',
     buttonText: '💬 Chat with ADSOLS AI',
