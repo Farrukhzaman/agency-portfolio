@@ -14,7 +14,6 @@ const HOME_PAGE_QUERY = `*[_type == "page" && slug.current == "home"]{
     ...
   }
 }`
-export const revalidate = 0
 export default async function HomePage() {
   const result = await client.fetch<PageDocument[]>(HOME_PAGE_QUERY)
   const pageData = result?.[0]
