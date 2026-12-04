@@ -27,17 +27,17 @@ export default async function RootLayout({
   const settingsResult = await client.fetch<SiteSettingsData[]>(SETTINGS_QUERY)
   const settings = settingsResult.at(0)
 
-  return (
-    <html lang="en">
-      <body className="bg-slate-950 text-white antialiased flex flex-col min-h-screen">
+    return (
+    <html lang="en" className="bg-transparent">
+      <body className="bg-transparent antialiased">
         <LayoutWrapper
           navbar={<Navbar settings={settings} />}
           footer={<Footer settings={settings} />}
         >
           {children}
         </LayoutWrapper>
-        <AIReceptionist />
       </body>
     </html>
   )
+
 }

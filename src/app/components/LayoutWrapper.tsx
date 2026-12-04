@@ -1,6 +1,7 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
+import AIReceptionist from './AIReceptionist'
 
 export default function LayoutWrapper({
   navbar,
@@ -15,14 +16,15 @@ export default function LayoutWrapper({
   const isEmbed = pathname?.startsWith('/embed')
 
   if (isEmbed) {
-    return <>{children}</>
+    return <div className="bg-transparent min-h-screen">{children}</div>
   }
 
   return (
-    <>
+    <div className="bg-slate-950 text-white min-h-screen flex flex-col">
       {navbar}
       <div className="flex-grow">{children}</div>
       {footer}
-    </>
+      <AIReceptionist />
+    </div>
   )
 }

@@ -2,11 +2,15 @@
   if (document.getElementById('agency-ai-widget-frame')) return;
 
   const currentScript = document.currentScript;
-  const clientId = (currentScript && currentScript.getAttribute('data-client')) || 'default';
+  const siteUrl =
+    (currentScript && currentScript.getAttribute('data-site')) || window.location.origin;
+
+  const host = ['https://agency-portfolio-psi-orcin', 'vercel', 'app'].join('.');
+  const embedUrl = host + '/embed?siteUrl=' + encodeURIComponent(siteUrl);
 
   const iframe = document.createElement('iframe');
   iframe.id = 'agency-ai-widget-frame';
-  iframe.src = 'https://vercel.app' + encodeURIComponent(clientId);
+  iframe.src = embedUrl;
   iframe.style.position = 'fixed';
   iframe.style.bottom = '0';
   iframe.style.right = '0';
@@ -17,7 +21,7 @@
   iframe.style.border = 'none';
   iframe.style.zIndex = '999999';
   iframe.style.background = 'transparent';
-  iframe.allowTransparency = 'true';
+  iframe.setAttribute('allowtransparency', 'true');
 
   document.body.appendChild(iframe);
 })();
