@@ -2,11 +2,9 @@ import { NextResponse } from 'next/server'
 import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai'
 import { client } from '../../../sanity/lib/client'
 import { getUniversalSiteData } from '@/lib/websiteReader'
+import { SITE_CALENDARS, DEFAULT_CALENDAR } from '@/lib/clients'
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
-const CAL_API_KEY = process.env.CAL_API_KEY!
-const CAL_EVENT_TYPE_ID = 8158780
-const TIME_ZONE = 'Asia/Karachi'
 const CAL_API_BASE = ['https://api', 'cal', 'com'].join('.')
 
 const getAvailableSlotsTool: FunctionDeclaration = {
@@ -52,17 +50,23 @@ interface SanityServiceItem {
 
 export async function POST(req: Request) {
   try {
-    const { messages, siteUrl } = await req.json()
+    const { messages, siteUrl = '' } = await req.json()
     const todayDate = new Date().toISOString().split('T')[0]
 
-    // 1. Agar kisi external client ki website ka URL aaya hai toh usay auto-read karein
+    // Normalize URL (trailing slash hata kar exact match karein)
+    const normalizedUrl = siteUrl.replace(/\/$/, '')
+    const calConfig = SITE_CALENDARS[normalizedUrl] || DEFAULT_CALENDAR
+    const activeCalApiKey =
+      (calConfig.calApiKeyEnv && process.env[calConfig.calApiKeyEnv]) || process.env.CAL_API_KEY!
+
+    // 1. External client website ka live content parhein
     let businessKnowledge = ''
     if (
-      siteUrl &&
-      !siteUrl.includes('agency-portfolio-psi-orcin.vercel.app') &&
-      !siteUrl.includes('localhost')
+      normalizedUrl &&
+      !normalizedUrl.includes('agency-portfolio-psi-orcin.vercel.app') &&
+      !normalizedUrl.includes('localhost')
     ) {
-      const externalData = await getUniversalSiteData(siteUrl)
+      const externalData = await getUniversalSiteData(normalizedUrl)
       businessKnowledge = externalData.knowledgeText
     }
 
@@ -86,7 +90,7 @@ export async function POST(req: Request) {
     }
 
     const systemPrompt = `You are the AI Advisor & Scheduling Receptionist.
-Today's Date: ${todayDate} | Timezone: ${TIME_ZONE}
+Today's Date: ${todayDate} | Timezone: ${calConfig.timeZone}
 
 BUSINESS KNOWLEDGE BASE, SERVICES & PRICING:
 ${businessKnowledge}
@@ -120,10 +124,10 @@ STRICT RULES:
         const nextDate = nextDayObj.toISOString().split('T')[0]
 
         const params = new URLSearchParams({
-          eventTypeId: String(CAL_EVENT_TYPE_ID),
+          eventTypeId: String(calConfig.eventTypeId),
           start: date,
           end: nextDate,
-          timeZone: TIME_ZONE,
+          timeZone: calConfig.timeZone,
         })
 
         const slotsUrl = `${CAL_API_BASE}/v2/slots?${params.toString()}`
@@ -131,7 +135,7 @@ STRICT RULES:
         const calRes = await fetch(slotsUrl, {
           method: 'GET',
           headers: {
-            Authorization: `Bearer ${CAL_API_KEY}`,
+            Authorization: `Bearer ${activeCalApiKey}`,
             'cal-api-version': '2024-09-04',
           },
         })
@@ -160,14 +164,14 @@ STRICT RULES:
             const localStr = new Date(isoStr).toLocaleTimeString('en-US', {
               hour: '2-digit',
               minute: '2-digit',
-              timeZone: TIME_ZONE,
+              timeZone: calConfig.timeZone,
             })
             return `${localStr} (${isoStr})`
           })
           .join(', ')
 
         return NextResponse.json({
-          reply: `Available times on ${date} (${TIME_ZONE}): ${readableTimes}. Which slot works for you, and what is your Name & Email?`,
+          reply: `Available times on ${date} (${calConfig.timeZone}): ${readableTimes}. Which slot works for you, and what is your Name & Email?`,
         })
       }
 
@@ -184,22 +188,22 @@ STRICT RULES:
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${CAL_API_KEY}`,
+            Authorization: `Bearer ${activeCalApiKey}`,
             'cal-api-version': '2024-08-13',
           },
           body: JSON.stringify({
             start: args.startTimeISO,
-            eventTypeId: CAL_EVENT_TYPE_ID,
+            eventTypeId: calConfig.eventTypeId,
             attendee: {
               name: args.clientName,
               email: args.clientEmail,
-              timeZone: TIME_ZONE,
+              timeZone: calConfig.timeZone,
               language: 'en',
             },
             bookingFieldsResponses: {
               notes: args.notes,
             },
-            metadata: { source: 'AI Receptionist Widget' },
+            metadata: { source: `AI Widget (${normalizedUrl || 'Agency AI'})` },
           }),
         })
 
@@ -216,11 +220,11 @@ STRICT RULES:
         const formattedConfirmedTime = new Date(confirmedStart).toLocaleString('en-US', {
           dateStyle: 'medium',
           timeStyle: 'short',
-          timeZone: TIME_ZONE,
+          timeZone: calConfig.timeZone,
         })
 
         return NextResponse.json({
-          reply: `✅ Confirmed, ${args.clientName}! Your appointment is scheduled for ${formattedConfirmedTime} (${TIME_ZONE}). A calendar invite has been emailed to ${args.clientEmail} and our team!`,
+          reply: `✅ Confirmed, ${args.clientName}! Your appointment is scheduled for ${formattedConfirmedTime} (${calConfig.timeZone}). A calendar invite has been emailed to ${args.clientEmail} and our team!`,
         })
       }
     }
