@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai'
 import { client } from '../../../sanity/lib/client'
 import { getUniversalSiteData } from '@/lib/websiteReader'
-import { SITE_CALENDARS, DEFAULT_CALENDAR } from '@/lib/clients'
+import { SITE_CONFIGS, DEFAULT_SITE_CONFIG } from '@/lib/clients'
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
 const CAL_API_BASE = ['https://api', 'cal', 'com'].join('.')
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
 
     // Normalize URL (trailing slash hata kar exact match karein)
     const normalizedUrl = siteUrl.replace(/\/$/, '')
-    const calConfig = SITE_CALENDARS[normalizedUrl] || DEFAULT_CALENDAR
+    const calConfig = SITE_CONFIGS[normalizedUrl] || DEFAULT_SITE_CONFIG
     const activeCalApiKey =
       (calConfig.calApiKeyEnv && process.env[calConfig.calApiKeyEnv]) || process.env.CAL_API_KEY!
 
