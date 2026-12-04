@@ -23,18 +23,43 @@
     iframe.id = 'agency-ai-widget-frame';
     iframe.src = embedUrl;
     iframe.style.position = 'fixed';
-    iframe.style.bottom = '0';
-    iframe.style.right = '0';
-    iframe.style.width = '420px';
-    iframe.style.height = '620px';
-    iframe.style.maxWidth = '100vw';
-    iframe.style.maxHeight = '100vh';
+    iframe.style.bottom = '16px';
+    iframe.style.right = '16px';
+    // Closed state: bilkul button ke barabar size
+    iframe.style.width = '260px';
+    iframe.style.height = '56px';
+    iframe.style.maxWidth = 'calc(100vw - 32px)';
+    iframe.style.maxHeight = 'calc(100vh - 32px)';
     iframe.style.border = 'none';
+    iframe.style.borderRadius = '24px';
     iframe.style.zIndex = '2147483647';
     iframe.style.background = 'transparent';
     iframe.setAttribute('allowtransparency', 'true');
 
     document.body.appendChild(iframe);
+
+    let isWidgetOpen = false;
+
+    window.addEventListener('message', function (event) {
+      if (event.data && event.data.type === 'AGENCY_AI_RESIZE') {
+        isWidgetOpen = Boolean(event.data.isOpen);
+        if (isWidgetOpen) {
+          // Open state: bilkul chat card ke tight size ke barabar (koi extra transparent margin nahi)
+          iframe.style.width = '384px';
+          iframe.style.height = '520px';
+        } else {
+          iframe.style.width = '260px';
+          iframe.style.height = '56px';
+        }
+      }
+    });
+
+    // Jab user chatbox ke bahar website par click kare toh chatbox khud close ho jaye
+    document.addEventListener('click', function (e) {
+      if (isWidgetOpen && e.target !== iframe) {
+        iframe.contentWindow.postMessage({ type: 'AGENCY_AI_CLOSE' }, '*');
+      }
+    });
   }
 
   mountWidget();
